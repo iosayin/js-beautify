@@ -52,7 +52,6 @@ var TOKEN = {
   VARIABLE: 'TK_VARIABLE', // $name
   AT_KEYWORD: 'TK_AT_KEYWORD', // @name: an at-rule or a less variable
   STRING: 'TK_STRING',
-  BAD_STRING: 'TK_BAD_STRING', // a string that is cut off by the end of the line
   URL: 'TK_URL', // the text between "url(" and ")", if it is not quoted
   BLOCK_COMMENT: 'TK_BLOCK_COMMENT',
   COMMENT: 'TK_COMMENT',
@@ -205,11 +204,12 @@ Tokenizer.prototype._read_string = function(c) {
 
   var resulting_string = this._input.next();
   resulting_string += this._read_escaped(c === '"' ? this.__patterns.double_quote : this.__patterns.single_quote);
-  if (this._input.peek() === '\n') {
-    return this._create_token(TOKEN.BAD_STRING, resulting_string);
+  // If the closing quote is missing, the string ends at the end of the line
+  if (this._input.peek() === c) {
+    resulting_string += this._input.next();
   }
-  // The end of the input also ends the string
-  return this._create_token(TOKEN.STRING, resulting_string + (this._input.next() || ''));
+
+  return this._create_token(TOKEN.STRING, resulting_string);
 };
 
 Tokenizer.prototype._read_comment = function(c) {

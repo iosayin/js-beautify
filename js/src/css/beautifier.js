@@ -275,7 +275,6 @@ Beautifier.prototype.handle_token = function(token) {
       this.handle_colon(token);
       break;
     case TOKEN.STRING:
-    case TOKEN.BAD_STRING:
       this.handle_string(token);
       break;
     case TOKEN.SEMICOLON:
@@ -550,7 +549,7 @@ Beautifier.prototype.handle_string = function(token) {
 
 // QUIRK: this adds a space even if there was none, so '"a"+b' becomes '"a" +b'
 Beautifier.prototype.add_space_after_string = function() {
-  if (this._previous.type === TOKEN.STRING || this._previous.type === TOKEN.BAD_STRING) {
+  if (this._previous.type === TOKEN.STRING) {
     this._output.space_before_token = true;
   }
 };

@@ -149,7 +149,7 @@ describe('CSS Tokenizer', function() {
 
     it('should be cut off by a newline that is not escaped', function() {
       assert.deepStrictEqual(summarize('"a\\\nb\nc'), [
-        [TOKEN.BAD_STRING, '"a\\\nb'],
+        [TOKEN.STRING, '"a\\\nb'],
         [TOKEN.WORD, 'c']
       ]);
       assert.strictEqual(tokenize('"a\n b')[1].full_whitespace_before, '\n ');
