@@ -65,9 +65,14 @@ describe('CSS Beautifier', function() {
   });
 
   describe('urls', function() {
-    it('should be kept as they are up to the closing parenthesis', function() {
-      check('a{b:url(  c  )}', 'a {\n    b: url(c  )\n}');
-      check('a{b:url(c\n  )}', 'a {\n    b: url(c\n  )\n}');
+    it('should lose the whitespace around their content, whether quoted or not', function() {
+      check('a{b:url(  c  )}', 'a {\n    b: url(c)\n}');
+      check('a{b:url(  "c"  )}', 'a {\n    b: url("c")\n}');
+      check('a{b:url(c\n  )}', 'a {\n    b: url(c)\n}');
+    });
+
+    it('should not have their content changed', function() {
+      check('a{b:url(data:c/d;e,f//g{  h)}', 'a {\n    b: url(data:c/d;e,f//g{  h)\n}');
     });
   });
 
@@ -101,10 +106,14 @@ describe('CSS Beautifier', function() {
       check('#{\\', '#{\\');
     });
 
-    it('should indent the line after an unclosed string or url, and add no empty line', function() {
+    it('should indent the line after an unclosed string, and add no empty line', function() {
       check("a{b:'c\n}", "a {\n    b: 'c\n}");
       check("a{b:'c\nd}", "a {\n    b: 'c\n        d\n}");
-      check('a{b:url(c\nd}', 'a {\n    b: url(c\n        d\n}');
+    });
+
+    it('should treat an unclosed url like any other unclosed parenthesis', function() {
+      check('a{b:c(d\ne}', 'a {\n    b: c(d e\n    }');
+      check('a{b:url(d\ne}', 'a {\n    b: url(d e\n    }');
     });
   });
 

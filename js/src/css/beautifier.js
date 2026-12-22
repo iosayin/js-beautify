@@ -280,9 +280,6 @@ Beautifier.prototype.handle_token = function(token) {
     case TOKEN.SEMICOLON:
       this.handle_semicolon(token);
       break;
-    case TOKEN.URL:
-      this.handle_url(token);
-      break;
     case TOKEN.PAREN_OPEN:
       this.handle_paren_open(token);
       break;
@@ -575,19 +572,6 @@ Beautifier.prototype.handle_semicolon = function(token) {
     this.skip_whitespace(true);
     this._output.space_before_token = true;
   }
-};
-
-Beautifier.prototype.handle_url = function(token) {
-  // Leave the whole url as it is, up to the parenthesis that closes it
-  if (token.next.type === TOKEN.PAREN_CLOSE) {
-    this.print_source(token, token.next);
-  } else {
-    // The parenthesis is missing from this line
-    this.print_token(token);
-    this.skip_whitespace(true);
-  }
-  this._parenLevel--;
-  this.outdent();
 };
 
 Beautifier.prototype.handle_paren_open = function(token) {

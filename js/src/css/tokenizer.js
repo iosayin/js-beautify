@@ -52,10 +52,9 @@ var TOKEN = {
   VARIABLE: 'TK_VARIABLE', // $name
   AT_KEYWORD: 'TK_AT_KEYWORD', // @name: an at-rule or a less variable
   STRING: 'TK_STRING',
-  URL: 'TK_URL', // the text between "url(" and ")", if it is not quoted
   BLOCK_COMMENT: 'TK_BLOCK_COMMENT',
   COMMENT: 'TK_COMMENT',
-  WORD: 'TK_WORD', // any other run of characters
+  WORD: 'TK_WORD', // any other run of characters, and the content of an unquoted url
   UNKNOWN: 'TK_UNKNOWN', // a "@" that has no name
   START: BASETOKEN.START,
   RAW: BASETOKEN.RAW,
@@ -178,7 +177,8 @@ Tokenizer.prototype._get_next_token = function(previous_token, open_token) {
   return token;
 };
 
-// Reads the content of an unquoted url
+// The content of an unquoted url is a single word, because characters such as
+// ";", "," and "//" have no special meaning in it
 Tokenizer.prototype._read_url = function(c, previous_token) {
   if (previous_token.type !== TOKEN.PAREN_OPEN || previous_token.full_whitespace_before ||
     previous_token.previous.type !== TOKEN.WORD || previous_token.previous.text.toLowerCase() !== 'url' ||
@@ -194,7 +194,7 @@ Tokenizer.prototype._read_url = function(c, previous_token) {
     this._input.back();
     end--;
   }
-  return this._create_token(TOKEN.URL, resulting_string.substring(0, end));
+  return this._create_token(TOKEN.WORD, resulting_string.substring(0, end));
 };
 
 Tokenizer.prototype._read_string = function(c) {

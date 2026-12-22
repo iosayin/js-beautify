@@ -215,7 +215,7 @@ describe('CSS Tokenizer', function() {
       assert.deepStrictEqual(summarize('URL( data:a;b,c//d{ )e'), [
         [TOKEN.WORD, 'URL'],
         [TOKEN.PAREN_OPEN, '('],
-        [TOKEN.URL, 'data:a;b,c//d{'],
+        [TOKEN.WORD, 'data:a;b,c//d{'],
         [TOKEN.PAREN_CLOSE, ')'],
         [TOKEN.WORD, 'e']
       ]);
@@ -231,7 +231,7 @@ describe('CSS Tokenizer', function() {
       assert.deepStrictEqual(summarize('url(a \n;b'), [
         [TOKEN.WORD, 'url'],
         [TOKEN.PAREN_OPEN, '('],
-        [TOKEN.URL, 'a'],
+        [TOKEN.WORD, 'a'],
         [TOKEN.SEMICOLON, ';'],
         [TOKEN.WORD, 'b']
       ]);
@@ -247,8 +247,9 @@ describe('CSS Tokenizer', function() {
     });
 
     it('should need the name "url" directly before the parenthesis', function() {
-      ['url (a)', 'curl(a)', 'my-url(a)', '$url(a)', '@url(a)', '.url(a)'].forEach(function(input) {
-        assert.strictEqual(find(tokenize(input), TOKEN.URL).length, 0, input);
+      assert.strictEqual(find(tokenize('url(a;b)'), TOKEN.SEMICOLON).length, 0);
+      ['url (a;b)', 'curl(a;b)', 'my-url(a;b)', '$url(a;b)', '@url(a;b)', '.url(a;b)'].forEach(function(input) {
+        assert.strictEqual(find(tokenize(input), TOKEN.SEMICOLON).length, 1, input);
       });
     });
   });
