@@ -2292,6 +2292,16 @@ exports.test_data = {
         output: 'a {\n    b: url(data:c/d;e,f//g{  h)\n}'
       }]
     }, {
+      name: "Urls at the end of the source",
+      description: "",
+      options: [
+        { name: "indent_empty_lines", value: "true" },
+        { name: "end_with_newline", value: "true" }
+      ],
+      tests: [
+        { fragment: true, input: 'url(a)', output: 'url(a)\n' }
+      ]
+    }, {
       name: "Dollar and at signs without a name",
       description: "",
       tests: [
