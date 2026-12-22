@@ -783,7 +783,9 @@ Beautifier.prototype.handle_start_block = function(current_token) {
     if (this._flags.last_token.type !== TOKEN.OPERATOR &&
       (empty_anonymous_function ||
         this._flags.last_token.type === TOKEN.EQUALS ||
-        (reserved_array(this._flags.last_token, special_words) && this._flags.last_token.text !== 'else'))) {
+        (reserved_array(this._flags.last_token, special_words) && this._flags.last_token.text !== 'else') ||
+        // a newline here would end the yield, leaving the object as a separate block
+        (reserved_word(this._flags.last_token, 'yield') && !current_token.newlines))) {
       this._output.space_before_token = true;
     } else {
       this.print_newline(false, true);

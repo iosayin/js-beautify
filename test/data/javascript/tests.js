@@ -2587,6 +2587,35 @@ exports.test_data = {
         }
       ]
     }, {
+      name: "Yield tests with brace_style expand",
+      description: "yield and the object it yields must stay on the same line",
+      options: [
+        { name: "brace_style", value: "'expand'" }
+      ],
+      tests: [{
+          input: 'x = yield {a: 1};',
+          output: [
+            'x = yield {',
+            '    a: 1',
+            '};'
+          ]
+        },
+        { unchanged: 'yield {};' },
+        {
+          comment: "a newline that is already there ends the yield",
+          input: [
+            'yield',
+            '{ foo(); }'
+          ],
+          output: [
+            'yield',
+            '{',
+            '    foo();',
+            '}'
+          ]
+        }
+      ]
+    }, {
       name: "Async / await tests",
       description: "ES7 async / await tests",
       tests: [

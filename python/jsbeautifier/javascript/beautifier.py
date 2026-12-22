@@ -850,6 +850,12 @@ class Beautifier:
                     reserved_array(self._flags.last_token, _special_word_set)
                     and self._flags.last_token.text != "else"
                 )
+                or (
+                    # a newline here would end the yield,
+                    # leaving the object as a separate block
+                    reserved_word(self._flags.last_token, "yield")
+                    and not current_token.newlines
+                )
             ):
                 self._output.space_before_token = True
             else:
