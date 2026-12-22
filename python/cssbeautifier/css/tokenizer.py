@@ -27,7 +27,7 @@ import re
 from jsbeautifier.core.tokenizer import TokenTypes as BaseTokenTypes
 from jsbeautifier.core.tokenizer import Tokenizer as BaseTokenizer
 from jsbeautifier.core.tokenizer import TokenizerPatterns as BaseTokenizerPatterns
-from jsbeautifier.core.directives import Directives
+from jsbeautifier.core.directives import Directives as BaseDirectives
 from jsbeautifier.core.pattern import Pattern
 
 __all__ = ["TOKEN", "Tokenizer", "TokenTypes"]
@@ -63,8 +63,6 @@ class TokenTypes(BaseTokenTypes):
 
 TOKEN = TokenTypes()
 
-directives_core = Directives(r"/\*", r"\*/")
-
 punctuation = {
     "{": TOKEN.BLOCK_OPEN,
     "}": TOKEN.BLOCK_CLOSE,
@@ -92,6 +90,27 @@ punctuation = {
 # always includes. Python's \s is different, so it is not used here.
 whitespace_chars = r"\v\f\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 whitespace_char = re.compile(r"[\t\n\r " + whitespace_chars + "]")
+
+
+# Finds the same directives as the javascript version, where a directive can come after other
+# text in its comment, and \s and \w match different characters than in python. The base class is
+# also used for the javascript language, so it is not changed.
+class Directives(BaseDirectives):
+    def __init__(self, start_block_pattern, end_block_pattern):
+        BaseDirectives.__init__(self, start_block_pattern, end_block_pattern)
+
+        self._directives_block_pattern = re.compile(
+            r"[\s\S]*?" + self._directives_block_pattern.pattern, re.ASCII
+        )
+        self._directive_pattern = re.compile(self._directive_pattern.pattern, re.ASCII)
+        self._directives_end_ignore_pattern = re.compile(
+            self._directives_end_ignore_pattern.pattern.replace(
+                r"\s", whitespace_char.pattern
+            )
+        )
+
+
+directives_core = Directives(r"/\*", r"\*/")
 
 # The other characters that end a word
 word_end_chars = r"\t\n\r {}()\[\]:;,=!&><+~*/^|$@\"'#\\"

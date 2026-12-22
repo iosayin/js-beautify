@@ -24,44 +24,32 @@
 
 import re
 
-# Everything matched by \s in javascript. Python's \s is different.
-whitespace_char = (
-    r"[\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]"
-)
-
 
 class Directives:
     def __init__(self, start_block_pattern, end_block_pattern):
-        self.__directives_block_pattern = re.compile(
-            start_block_pattern + r" beautify( \w+[:]\w+)+ " + end_block_pattern,
-            re.ASCII,
+        self._directives_block_pattern = re.compile(
+            start_block_pattern + r" beautify( \w+[:]\w+)+ " + end_block_pattern
         )
-        self.__directive_pattern = re.compile(r" (\w+)[:](\w+)", re.ASCII)
+        self._directive_pattern = re.compile(r" (\w+)[:](\w+)")
 
-        self.__directives_end_ignore_pattern = re.compile(
-            start_block_pattern
-            + whitespace_char
-            + "beautify"
-            + whitespace_char
-            + "ignore:end"
-            + whitespace_char
-            + end_block_pattern
+        self._directives_end_ignore_pattern = re.compile(
+            start_block_pattern + r"\sbeautify\signore:end\s" + end_block_pattern
         )
 
     def get_directives(self, text):
-        if not self.__directives_block_pattern.search(text):
+        if not self._directives_block_pattern.match(text):
             return None
 
         directives = {}
-        directive_match = self.__directive_pattern.search(text)
+        directive_match = self._directive_pattern.search(text)
 
         while directive_match:
             directives[directive_match.group(1)] = directive_match.group(2)
-            directive_match = self.__directive_pattern.search(
+            directive_match = self._directive_pattern.search(
                 text, directive_match.end()
             )
 
         return directives
 
     def readIgnored(self, input):
-        return input.readUntilAfter(self.__directives_end_ignore_pattern)
+        return input.readUntilAfter(self._directives_end_ignore_pattern)
