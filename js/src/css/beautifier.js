@@ -36,6 +36,9 @@ var TOKEN = require('./tokenizer').TOKEN;
 var lineBreak = /\r\n|[\r\n]/;
 var allLineBreaks = /\r\n|[\r\n]/g;
 
+// Comments marked QUIRK point out behavior that looks like a bug. It is kept for now
+// because changing it changes the output.
+
 function Beautifier(source_text, options) {
   this._source_text = source_text || '';
   // Allow the setting of language/file-type specific options
@@ -87,22 +90,13 @@ Beautifier.prototype.print_string = function(output_string) {
 };
 
 Beautifier.prototype.print_token = function(token) {
-  // QUIRK: if the input ends with a backslash inside a string, url, interpolation, or
-  // delimited name, "null" is added
-  this.print_string(token.incomplete_escape ? token.text + 'null' : token.text);
+  this.print_string(token.text);
 };
 
 Beautifier.prototype.preserve_single_space = function() {
   if (this._is_after_space) {
     this._output.space_before_token = true;
   }
-};
-
-// Whether the text comes directly before the token, without whitespace between them.
-// QUIRK: it can also be the end of a longer or escaped text, so "with" matches
-// "bandwith", "grid-template" matches "my-grid-template", and "&" matches "\&".
-Beautifier.prototype.is_directly_after = function(token, text) {
-  return !token.full_whitespace_before && token.previous.text.slice(-text.length).toLowerCase() === text;
 };
 
 Beautifier.prototype.indent = function() {
@@ -140,6 +134,7 @@ Beautifier.prototype.beautify = function() {
 
   this._output = new Output(this._options, baseIndentString);
   this._tokens = new Tokenizer(source_text, this._options).tokenize();
+  this.look_ahead();
   this._indentLevel = 0;
   this._nestedLevel = 0;
   this._parenLevel = 0;
@@ -156,16 +151,100 @@ Beautifier.prototype.beautify = function() {
 
   this._whitespace_handled = false;
   this._is_after_space = false;
+  // The token that was handled before this one. A handler can take more tokens than the one
+  // it is called for, so this isn't always the token directly before this one.
+  this._previous = this._tokens.peek().previous;
 
   var token = this._tokens.next();
   while (token) {
     this._is_after_space = !this._whitespace_handled && token.full_whitespace_before !== '';
     this._whitespace_handled = false;
     this.handle_token(token);
+    this._previous = token;
     token = this._tokens.next();
   }
 
   return this._output.get_code(eol);
+};
+
+// Goes through the tokens once, from the last to the first, to find two things that
+// depend on the tokens after them. Doing it backwards keeps it linear.
+//
+// name_delimited: for a variable or at-rule, whether a space or a colon comes before
+// any other punctuation.
+// block_ahead: for a colon, whether a block opens before the current declaration, block,
+// or parenthesis ends, which means the colon is part of a selector.
+Beautifier.prototype.look_ahead = function() {
+  var token = null;
+  while (this._tokens.hasNext()) {
+    token = this._tokens.next();
+  }
+  this._tokens.restart();
+
+  var name_delimited = false;
+  var block_opens = false; // the next one of "{", "}" and ";" is "{"
+  var unmatched_parens = 0; // number of ")" before it that have no "("
+
+  while (token.type !== TOKEN.START) {
+    var structure = '';
+    switch (token.type) {
+      case TOKEN.VARIABLE:
+      case TOKEN.AT_KEYWORD:
+        token.name_delimited = name_delimited;
+        break;
+      case TOKEN.COLON:
+        // "a:{" has nested properties
+        token.block_ahead = block_opens && unmatched_parens === 0 &&
+          !(token.next.type === TOKEN.BLOCK_OPEN && !token.next.full_whitespace_before);
+        name_delimited = true;
+        break;
+      case TOKEN.BLOCK_OPEN:
+      case TOKEN.BLOCK_CLOSE:
+      case TOKEN.SEMICOLON:
+      case TOKEN.PAREN_OPEN:
+      case TOKEN.PAREN_CLOSE:
+        structure = token.text;
+        name_delimited = false;
+        break;
+      case TOKEN.BLOCK_COMMENT:
+        if (token.directives && token.directives.ignore === 'start') {
+          // An ignored region is not a comment, blocks can open and close in it
+          structure = token.text;
+        }
+        name_delimited = false;
+        break;
+      case TOKEN.OPERATOR:
+        if (token.text === '/') {
+          name_delimited = false;
+        }
+        break;
+      case TOKEN.WORD:
+      case TOKEN.EXCLAMATION:
+      case TOKEN.PARENT_SELECTOR:
+      case TOKEN.UNKNOWN:
+        break;
+      default:
+        name_delimited = false;
+        break;
+    }
+
+    for (var i = structure.length - 1; i >= 0; i--) {
+      var c = structure.charAt(i);
+      if (c === '{' || c === '}' || c === ';') {
+        block_opens = c === '{';
+        unmatched_parens = 0;
+      } else if (c === ')') {
+        unmatched_parens++;
+      } else if (c === '(' && unmatched_parens > 0) {
+        unmatched_parens--;
+      }
+    }
+
+    if (token.full_whitespace_before.indexOf(' ') !== -1) {
+      name_delimited = true;
+    }
+    token = token.previous;
+  }
 };
 
 Beautifier.prototype.handle_token = function(token) {
@@ -180,11 +259,11 @@ Beautifier.prototype.handle_token = function(token) {
       this.handle_variable(token);
       break;
     case TOKEN.AT_KEYWORD:
+    case TOKEN.UNKNOWN:
       this.handle_at_keyword(token);
       break;
-    case TOKEN.INTERPOLATION:
-      this.preserve_single_space();
-      this.print_token(token);
+    case TOKEN.INTERPOLATION_OPEN:
+      this.handle_interpolation(token);
       break;
     case TOKEN.BLOCK_OPEN:
       this.handle_block_open(token);
@@ -196,13 +275,11 @@ Beautifier.prototype.handle_token = function(token) {
       this.handle_colon(token);
       break;
     case TOKEN.STRING:
+    case TOKEN.BAD_STRING:
       this.handle_string(token);
       break;
     case TOKEN.SEMICOLON:
       this.handle_semicolon(token);
-      break;
-    case TOKEN.URL_OPEN:
-      this.handle_url_open(token);
       break;
     case TOKEN.URL:
       this.handle_url(token);
@@ -235,7 +312,9 @@ Beautifier.prototype.handle_token = function(token) {
     case TOKEN.EXCLAMATION:
       this.handle_exclamation(token);
       break;
-    case TOKEN.WORD:
+    case TOKEN.EOF:
+      break;
+    default:
       this.handle_word(token);
       break;
   }
@@ -267,44 +346,64 @@ Beautifier.prototype.handle_comment = function(token) {
   this.skip_whitespace(true);
 };
 
-Beautifier.prototype.handle_variable = function(token) {
+// Prints everything from the token to the last token exactly as in the source
+Beautifier.prototype.print_source = function(token, last) {
+  var text = token.text;
+  while (token !== last) {
+    token = this._tokens.next();
+    text += token.full_whitespace_before + token.text;
+  }
+  this.print_string(text);
+};
+
+Beautifier.prototype.handle_interpolation = function(token) {
   this.preserve_single_space();
-  this.print_token(token);
-  if (token.delimited) {
+  this.print_source(token, token.closed || token);
+};
+
+// Prints a variable or at-rule name, and returns the last token that was printed.
+Beautifier.prototype.print_name = function(token) {
+  var last = token;
+  this.preserve_single_space();
+  if (token.name_delimited) {
+    // QUIRK: everything before the space, newline or colon is printed like a part of the
+    // name, so "$a>$b " and "$a+1 " are not formatted
+    while (last.type !== TOKEN.COLON && last.next.type !== TOKEN.EOF && !/[ \n]/.test(last.next.full_whitespace_before)) {
+      last = last.next;
+    }
+    this.print_source(token, last);
     this._output.space_before_token = true;
   } else {
-    this.preserve_grid_row(token);
+    this.print_token(token);
+    this.preserve_grid_row();
   }
+  return last;
+};
+
+Beautifier.prototype.handle_variable = function(token) {
+  var last = this.print_name(token);
 
   // might be sass variable
-  if (!this._insideScssMap && this._parenLevel === 0 && token.delimited && token.text.indexOf(':') !== -1) {
+  if (!this._insideScssMap && this._parenLevel === 0 && last.type === TOKEN.COLON) {
     this._insidePropertyValue = true;
     this.indent();
   }
 };
 
 Beautifier.prototype.handle_at_keyword = function(token) {
-  this.preserve_single_space();
-  this.print_token(token);
-  if (token.delimited) {
-    this._output.space_before_token = true;
-  } else {
-    this.preserve_grid_row(token);
-  }
-
+  var last = this.print_name(token);
   // QUIRK: the name is ignored if anything other than a space or colon follows it, so
   // "@media(" and "@font-face{" are treated as non-nested at-rules
-  var name = token.delimited ? token.text.substring(1) : '';
+  var name = token.name_delimited && last === token ? token.text.substring(1) : '';
 
-  if (this._parenLevel === 0 && name.indexOf(':') !== -1) {
+  if (this._parenLevel === 0 && last.type === TOKEN.COLON) {
     // might be less variable
     this._insidePropertyValue = true;
     this.indent();
-  } else if (name in this.NESTED_AT_RULE) {
+  } else if (this.NESTED_AT_RULE.hasOwnProperty(name)) {
     // might be a nesting at-rule
-    // QUIRK: "in" also finds properties that every object has, such as "toString"
     this._nestedLevel += 1;
-    if (name in this.CONDITIONAL_GROUP_RULE) {
+    if (this.CONDITIONAL_GROUP_RULE.hasOwnProperty(name)) {
       this._enteringConditionalGroup = true;
     }
   } else if (this._parenLevel === 0 && !this._insidePropertyValue) {
@@ -350,8 +449,7 @@ Beautifier.prototype.handle_block_open = function(token) {
   } else {
     // inside mixin and first param is object
     // QUIRK: the matching "}" still outdents, so what follows has one level less (#2380)
-    // QUIRK: this also happens after an unquoted url, as in "@document url(foo) {"
-    if (token.previous.type === TOKEN.PAREN_OPEN || token.previous.type === TOKEN.URL) {
+    if (token.previous.type === TOKEN.PAREN_OPEN) {
       this._output.space_before_token = false;
     } else if (token.previous.type !== TOKEN.COMMA) {
       this.indent();
@@ -399,16 +497,20 @@ Beautifier.prototype.handle_block_close = function(token) {
 };
 
 Beautifier.prototype.handle_colon = function(token) {
-  for (var i = 0; i < this.NON_SEMICOLON_NEWLINE_PROPERTY.length; i++) {
-    if (this.is_directly_after(token, this.NON_SEMICOLON_NEWLINE_PROPERTY[i])) {
-      this._insideNonSemiColonValues = true;
-      break;
+  if (!token.full_whitespace_before) {
+    // QUIRK: this only looks at the end, so "my-grid-template" counts too
+    var property = token.previous.text.toLowerCase();
+    for (var i = 0; i < this.NON_SEMICOLON_NEWLINE_PROPERTY.length; i++) {
+      if (property.slice(-this.NON_SEMICOLON_NEWLINE_PROPERTY[i].length) === this.NON_SEMICOLON_NEWLINE_PROPERTY[i]) {
+        this._insideNonSemiColonValues = true;
+        break;
+      }
     }
   }
 
   if ((this._insideRule || this._enteringConditionalGroup) &&
     !this._insideNonNestedAtRule && this._parenLevel === 0 && !token.block_ahead &&
-    !this.is_directly_after(token, '&') && !this.is_directly_after(token, '(')) {
+    !(token.previous.type === TOKEN.PARENT_SELECTOR && !token.full_whitespace_before)) {
     // 'property: value' delimiter
     // which could be in a conditional group query
 
@@ -424,10 +526,9 @@ Beautifier.prototype.handle_colon = function(token) {
     // sass nested pseudo-class don't use a space
 
     // preserve space before pseudoclasses/pseudoelements, as it means "in any child"
-    // QUIRK: a space counts here even if it was already skipped, or is escaped, and it is
-    // also kept in media features such as "(max-width : 1px)" (#1737)
-    var text_before = token.full_whitespace_before || token.previous.text;
-    if (this._is_after_space || text_before.charAt(text_before.length - 1) === ' ') {
+    // QUIRK: a space counts here even if it was already skipped, and it is also kept in
+    // media features such as "(max-width : 1px)" (#1737)
+    if (this._is_after_space || / $/.test(token.full_whitespace_before)) {
       this._output.space_before_token = true;
     }
 
@@ -441,12 +542,17 @@ Beautifier.prototype.handle_colon = function(token) {
 };
 
 Beautifier.prototype.handle_string = function(token) {
-  if (token.previous.type === TOKEN.STRING) {
-    this._output.space_before_token = true;
-  }
+  this.add_space_after_string();
   this.preserve_single_space();
   this.print_token(token);
   this.skip_whitespace(true);
+};
+
+// QUIRK: this adds a space even if there was none, so '"a"+b' becomes '"a" +b'
+Beautifier.prototype.add_space_after_string = function() {
+  if (this._previous.type === TOKEN.STRING || this._previous.type === TOKEN.BAD_STRING) {
+    this._output.space_before_token = true;
+  }
 };
 
 Beautifier.prototype.handle_semicolon = function(token) {
@@ -461,12 +567,8 @@ Beautifier.prototype.handle_semicolon = function(token) {
     this.print_token(token);
     this.skip_whitespace(true);
 
-    // This maintains single line comments on the same
-    // line. Block comments are also affected, but
-    // a new line is always output before one inside
-    // that section
-    // QUIRK: this is meant for comments, but any text that starts with "/" counts
-    if (this._tokens.peek().text.charAt(0) !== '/') {
+    // This maintains single line comments on the same line
+    if (this._tokens.peek().type !== TOKEN.COMMENT) {
       this._output.add_new_line();
     }
   } else {
@@ -476,30 +578,29 @@ Beautifier.prototype.handle_semicolon = function(token) {
   }
 };
 
-Beautifier.prototype.handle_url_open = function(token) {
-  this.print_token(token);
-  this.skip_whitespace(false);
-  this._parenLevel++;
-  this.indent();
-};
-
 Beautifier.prototype.handle_url = function(token) {
-  // Includes the closing parenthesis
-  this.print_token(token);
+  // Leave the whole url as it is, up to the parenthesis that closes it
+  if (token.next.type === TOKEN.PAREN_CLOSE) {
+    this.print_source(token, token.next);
+  } else {
+    // The parenthesis is missing from this line
+    this.print_token(token);
+    this.skip_whitespace(true);
+  }
   this._parenLevel--;
   this.outdent();
 };
 
 Beautifier.prototype.handle_paren_open = function(token) {
   this.preserve_single_space();
-  if (this.is_directly_after(token, 'with')) {
+  if (token.previous.type === TOKEN.WORD && token.previous.text.toLowerCase() === 'with') {
     this._output.space_before_token = true;
   }
   this.print_token(token);
 
   // handle scss/sass map
   if (!this._insideScssMap && this._insidePropertyValue && this._options.selector_separator_newline &&
-    token.previous.type === TOKEN.VARIABLE && (token.previous.delimited || token.previous.text === '$')) {
+    this._previous.type === TOKEN.VARIABLE && this._previous.name_delimited) {
     this._output.add_new_line();
     this._insideScssMap = true;
   } else {
@@ -558,7 +659,8 @@ Beautifier.prototype.handle_operator = function(token) {
     this.print_token(this._tokens.next());
     this.skip_whitespace(false);
     this._output.space_before_token = true;
-  } else if (token.text !== '<' && !this._insidePropertyValue && this._parenLevel === 0) {
+  } else if ((token.text === '>' || token.text === '+' || token.text === '~') &&
+    !this._insidePropertyValue && this._parenLevel === 0) {
     // handle combinator spacing
     // QUIRK: this isn't always a combinator. It splits "[a~=b]" (#2052) and ">=" with
     // space_around_combinator, and removes the space before ">=" without it.
@@ -589,30 +691,22 @@ Beautifier.prototype.handle_equals = function(token) {
 };
 
 Beautifier.prototype.handle_exclamation = function(token) {
-  if (this.is_directly_after(token, '\\')) {
-    // QUIRK: only an escaped backslash gets here, "\!" is part of a word
-    this.handle_word(token);
-  } else { // !important
-    // QUIRK: a space after it is kept, as in "! important"
-    this._output.space_before_token = true;
-    this.print_token(token);
-  }
+  // !important
+  // QUIRK: a space after it is kept, as in "! important"
+  this._output.space_before_token = true;
+  this.print_token(token);
 };
 
 Beautifier.prototype.handle_word = function(token) {
-  // QUIRK: this adds a space even if there was none, so '"a"+b' becomes '"a" +b'
-  if (token.previous.type === TOKEN.STRING) {
-    this._output.space_before_token = true;
-  }
+  this.add_space_after_string();
   this.preserve_single_space();
   this.print_token(token);
-  this.preserve_grid_row(token);
+  this.preserve_grid_row();
 };
 
 // Grid templates have one row on each line
-Beautifier.prototype.preserve_grid_row = function(token) {
-  if (this._insideNonSemiColonValues && token.text !== '$' && token.text !== '@' &&
-    this._tokens.peek().full_whitespace_before.charAt(0) === '\n') {
+Beautifier.prototype.preserve_grid_row = function() {
+  if (this._insideNonSemiColonValues && this._tokens.peek().full_whitespace_before.charAt(0) === '\n') {
     this._output.add_new_line();
   }
 };

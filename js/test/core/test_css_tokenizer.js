@@ -56,10 +56,32 @@ describe('CSS Tokenizer', function() {
     it('should split an attribute selector', function() {
       assert.deepStrictEqual(summarize('[a*="b"]'), [
         [TOKEN.BRACKET_OPEN, '['],
-        [TOKEN.WORD, 'a*'],
+        [TOKEN.WORD, 'a'],
+        [TOKEN.OPERATOR, '*'],
         [TOKEN.EQUALS, '='],
         [TOKEN.STRING, '"b"'],
         [TOKEN.BRACKET_CLOSE, ']']
+      ]);
+    });
+
+    it('should split every kind of operator into single characters', function() {
+      ['>', '<', '+', '~', '*', '/', '^', '|', '$'].forEach(function(operator) {
+        assert.deepStrictEqual(summarize('a' + operator + '=1'), [
+          [TOKEN.WORD, 'a'],
+          [TOKEN.OPERATOR, operator],
+          [TOKEN.EQUALS, '='],
+          [TOKEN.WORD, '1']
+        ]);
+      });
+    });
+
+    it('should split the parent selector from what follows it', function() {
+      assert.deepStrictEqual(summarize('&-b &:c'), [
+        [TOKEN.PARENT_SELECTOR, '&'],
+        [TOKEN.WORD, '-b'],
+        [TOKEN.PARENT_SELECTOR, '&'],
+        [TOKEN.COLON, ':'],
+        [TOKEN.WORD, 'c']
       ]);
     });
 
@@ -124,6 +146,23 @@ describe('CSS Tokenizer', function() {
         [TOKEN.STRING, '\'"\'']
       ]);
     });
+
+    it('should be cut off by a newline that is not escaped', function() {
+      assert.deepStrictEqual(summarize('"a\\\nb\nc'), [
+        [TOKEN.BAD_STRING, '"a\\\nb'],
+        [TOKEN.WORD, 'c']
+      ]);
+      assert.strictEqual(tokenize('"a\n b')[1].full_whitespace_before, '\n ');
+    });
+
+    it('should end at the end of the input', function() {
+      assert.deepStrictEqual(summarize('"a'), [
+        [TOKEN.STRING, '"a']
+      ]);
+      assert.deepStrictEqual(summarize('"a\\'), [
+        [TOKEN.STRING, '"a\\']
+      ]);
+    });
   });
 
   describe('words', function() {
@@ -133,123 +172,127 @@ describe('CSS Tokenizer', function() {
       ]);
     });
 
-    it('should include "/" and "#" unless they start another token', function() {
-      assert.deepStrictEqual(summarize('a/b#c#{d}e/*f*/'), [
-        [TOKEN.WORD, 'a/b#c'],
-        [TOKEN.INTERPOLATION, '#{d}'],
-        [TOKEN.WORD, 'e'],
-        [TOKEN.BLOCK_COMMENT, '/*f*/']
+    it('should include "#" unless it opens an interpolation', function() {
+      assert.deepStrictEqual(summarize('b#c#{'), [
+        [TOKEN.WORD, 'b#c'],
+        [TOKEN.INTERPOLATION_OPEN, '#{']
       ]);
     });
   });
 
+  describe('interpolations', function() {
+    it('should be split like any other source', function() {
+      assert.deepStrictEqual(summarize('a-#{$b + "}"}-c @{d}'), [
+        [TOKEN.WORD, 'a-'],
+        [TOKEN.INTERPOLATION_OPEN, '#{'],
+        [TOKEN.VARIABLE, '$b'],
+        [TOKEN.OPERATOR, '+'],
+        [TOKEN.STRING, '"}"'],
+        [TOKEN.INTERPOLATION_CLOSE, '}'],
+        [TOKEN.WORD, '-c'],
+        [TOKEN.INTERPOLATION_OPEN, '@{'],
+        [TOKEN.WORD, 'd'],
+        [TOKEN.INTERPOLATION_CLOSE, '}']
+      ]);
+    });
+
+    it('should be able to contain other interpolations and newlines', function() {
+      var tokens = tokenize('{#{a\n#{b}}}');
+      assert.deepStrictEqual(tokens.map(function(token) {
+        return token.type;
+      }), [
+        TOKEN.BLOCK_OPEN, TOKEN.INTERPOLATION_OPEN, TOKEN.WORD, TOKEN.INTERPOLATION_OPEN, TOKEN.WORD,
+        TOKEN.INTERPOLATION_CLOSE, TOKEN.INTERPOLATION_CLOSE, TOKEN.BLOCK_CLOSE, TOKEN.EOF
+      ]);
+      assert.strictEqual(tokens[1].closed, tokens[6]);
+      assert.strictEqual(tokens[3].closed, tokens[5]);
+      assert.strictEqual(tokens[4].parent, tokens[3]);
+    });
+  });
+
   describe('urls', function() {
-    it('should be one token if not quoted', function() {
+    it('should have their unquoted content in one token', function() {
       assert.deepStrictEqual(summarize('URL( data:a;b,c//d{ )e'), [
         [TOKEN.WORD, 'URL'],
-        [TOKEN.URL_OPEN, '('],
-        [TOKEN.URL, 'data:a;b,c//d{ )'],
+        [TOKEN.PAREN_OPEN, '('],
+        [TOKEN.URL, 'data:a;b,c//d{'],
+        [TOKEN.PAREN_CLOSE, ')'],
         [TOKEN.WORD, 'e']
+      ]);
+      assert.strictEqual(tokenize('url(a )')[3].full_whitespace_before, ' ');
+    });
+
+    it('should skip escapes, and keep escaped whitespace at the end', function() {
+      assert.strictEqual(tokenize('url(\\)a\\)b)')[2].text, '\\)a\\)b');
+      assert.strictEqual(tokenize('url(a\\  )')[2].text, 'a\\ ');
+    });
+
+    it('should be cut off by a newline', function() {
+      assert.deepStrictEqual(summarize('url(a \n;b'), [
+        [TOKEN.WORD, 'url'],
+        [TOKEN.PAREN_OPEN, '('],
+        [TOKEN.URL, 'a'],
+        [TOKEN.SEMICOLON, ';'],
+        [TOKEN.WORD, 'b']
       ]);
     });
 
     it('should be a string if quoted', function() {
       assert.deepStrictEqual(summarize('url("a")'), [
         [TOKEN.WORD, 'url'],
-        [TOKEN.URL_OPEN, '('],
+        [TOKEN.PAREN_OPEN, '('],
         [TOKEN.STRING, '"a"'],
         [TOKEN.PAREN_CLOSE, ')']
       ]);
     });
 
-    it('should need the parenthesis directly after the name', function() {
-      assert.deepStrictEqual(summarize('url (a)'), [
-        [TOKEN.WORD, 'url'],
-        [TOKEN.PAREN_OPEN, '('],
-        [TOKEN.WORD, 'a'],
-        [TOKEN.PAREN_CLOSE, ')']
-      ]);
+    it('should need the name "url" directly before the parenthesis', function() {
+      ['url (a)', 'curl(a)', 'my-url(a)', '$url(a)', '@url(a)', '.url(a)'].forEach(function(input) {
+        assert.strictEqual(find(tokenize(input), TOKEN.URL).length, 0, input);
+      });
     });
   });
 
   describe('variables and at-rules', function() {
-    function names(input) {
-      return tokenize(input).filter(function(token) {
-        return token.type === TOKEN.VARIABLE || token.type === TOKEN.AT_KEYWORD;
-      }).map(function(token) {
-        return [token.text, token.delimited];
-      });
-    }
-
-    it('should include the name, whatever follows it', function() {
-      assert.deepStrictEqual(names('@media(a) @font-face{} @iterator, @a$b; $c'), [
-        ['@media', false],
-        ['@font-face', false],
-        ['@iterator', false],
-        ['@a', false],
-        ['$b', false],
-        ['$c', false]
-      ]);
-    });
-
-    it('should be only the first character if there is no name', function() {
-      assert.deepStrictEqual(names('$( @>a; $"b" @'), [
-        ['$', false],
-        ['@', false],
-        ['$', false],
-        ['@', false]
-      ]);
-    });
-
-    it('should look for each delimiter again after the previous one', function() {
-      // "$b" has the same delimiter as "$a", the names after it do not
-      assert.deepStrictEqual(names('$a$b;$c: $d$e,$f g'), [
-        ['$a', false],
-        ['$b', false],
-        ['$c:', true],
-        ['$d', false],
-        ['$e', false],
-        ['$f', true]
-      ]);
-      // whitespace and other tokens before the delimiter
-      assert.deepStrictEqual(names('$a\n+\n$b;\n$c d'), [
-        ['$a', false],
-        ['$b', false],
-        ['$c', true]
-      ]);
-    });
-
-    it('should be delimited if a space or colon follows the name', function() {
-      assert.deepStrictEqual(summarize('$a: @b : @media c'), [
-        [TOKEN.VARIABLE, '$a:'],
+    it('should be only the name, whatever follows it', function() {
+      assert.deepStrictEqual(summarize('$a: @b : $c>$d @media(@e, $f; $g.h'), [
+        [TOKEN.VARIABLE, '$a'],
+        [TOKEN.COLON, ':'],
         [TOKEN.AT_KEYWORD, '@b'],
         [TOKEN.COLON, ':'],
+        [TOKEN.VARIABLE, '$c'],
+        [TOKEN.OPERATOR, '>'],
+        [TOKEN.VARIABLE, '$d'],
         [TOKEN.AT_KEYWORD, '@media'],
-        [TOKEN.WORD, 'c']
+        [TOKEN.PAREN_OPEN, '('],
+        [TOKEN.AT_KEYWORD, '@e'],
+        [TOKEN.COMMA, ','],
+        [TOKEN.VARIABLE, '$f'],
+        [TOKEN.SEMICOLON, ';'],
+        [TOKEN.VARIABLE, '$g'],
+        [TOKEN.WORD, '.h']
       ]);
     });
 
-    it('should leave whitespace after the name for the next token', function() {
-      var tokens = tokenize('$a \n b');
-      assert.strictEqual(tokens[0].text, '$a');
-      assert.strictEqual(tokens[1].full_whitespace_before, ' \n ');
-      assert.strictEqual(tokens[1].newlines, 1);
-    });
-  });
-
-  describe('block_ahead', function() {
-    function blocks_ahead(input) {
-      return find(tokenize(input), TOKEN.COLON).map(function(token) {
-        return token.block_ahead;
+    it('should include "-", "_", digits, other letters and escapes in the name', function() {
+      ['$a-b_c1', '@font-face', '$\u00e9\ud83d\ude00', '$a\\:b'].forEach(function(name) {
+        assert.strictEqual(tokenize(name + '%')[0].text, name);
       });
-    }
-
-    it('should be true only for colons before a block opens', function() {
-      assert.deepStrictEqual(blocks_ahead('a:b{c:d;e:f(g) h{i:j}}k:l'), [true, false, true, false, false]);
     });
 
-    it('should be false if a parenthesis closes first', function() {
-      assert.deepStrictEqual(blocks_ahead('(a:b){ :not(c){ (d:e(f)){'), [false, true, false]);
+    it('should not have a name in "$=" or before other punctuation', function() {
+      assert.deepStrictEqual(summarize('a$=b $( @, @@c'), [
+        [TOKEN.WORD, 'a'],
+        [TOKEN.OPERATOR, '$'],
+        [TOKEN.EQUALS, '='],
+        [TOKEN.WORD, 'b'],
+        [TOKEN.OPERATOR, '$'],
+        [TOKEN.PAREN_OPEN, '('],
+        [TOKEN.UNKNOWN, '@'],
+        [TOKEN.COMMA, ','],
+        [TOKEN.UNKNOWN, '@'],
+        [TOKEN.AT_KEYWORD, '@c']
+      ]);
     });
   });
 
@@ -290,24 +333,17 @@ describe('CSS Tokenizer', function() {
       assert.strictEqual(parent_of('a{b(c)}d', 'd'), null);
     });
 
-    it('should pair quoted and unquoted urls', function() {
+    it('should include the parentheses of urls', function() {
       assert.deepStrictEqual(pairs('(url("a"))'), [
         ['(', ')'],
         ['(', ')']
       ]);
       assert.deepStrictEqual(pairs('(url(a))'), [
         ['(', ')'],
-        ['(', 'a)']
+        ['(', ')']
       ]);
+      assert.strictEqual(parent_of('{url(a) b', 'a'), '(');
       assert.strictEqual(parent_of('{url(a) b', 'b'), '{');
-      assert.strictEqual(parent_of('{url("a") b', 'b'), '{');
-    });
-
-    it('should end a url without a closing parenthesis at the end of the line', function() {
-      assert.deepStrictEqual(pairs('{url(a\nb}'), [
-        ['{', '}'],
-        ['(', 'a\n']
-      ]);
     });
 
     it('should ignore closing tokens that do not match', function() {
@@ -323,47 +359,6 @@ describe('CSS Tokenizer', function() {
         ['[', ']']
       ]);
       assert.strictEqual(parent_of('{(a}b', 'b'), '(');
-    });
-  });
-
-  // These describe what the tokenizer does now, not what it should do. They look like
-  // bugs that are kept to not change the output. When one is fixed, change its test.
-  describe('kept quirks', function() {
-    it('should include the newline in a string that is not closed', function() {
-      assert.deepStrictEqual(summarize('"a\\\nb\nc'), [
-        [TOKEN.STRING, '"a\\\nb\n'],
-        [TOKEN.WORD, 'c']
-      ]);
-    });
-
-    it('should report a backslash at the end of the input', function() {
-      assert.strictEqual(tokenize('"a\\')[0].incomplete_escape, true);
-      assert.strictEqual(tokenize('"a\\\\')[0].incomplete_escape, false);
-    });
-
-    it('should end an interpolation at a brace inside a string', function() {
-      assert.deepStrictEqual(summarize('#{"}"}')[0], [TOKEN.INTERPOLATION, '#{"}']);
-    });
-
-    it('should read a url after any name that ends in url', function() {
-      assert.deepStrictEqual(summarize('curl(a b)'), [
-        [TOKEN.WORD, 'curl'],
-        [TOKEN.URL_OPEN, '('],
-        [TOKEN.URL, 'a b)']
-      ]);
-    });
-
-    it('should include operators in a delimited name', function() {
-      assert.deepStrictEqual(summarize('$a>$b c'), [
-        [TOKEN.VARIABLE, '$a>$b'],
-        [TOKEN.WORD, 'c']
-      ]);
-    });
-
-    it('should find a block ahead inside a string, but not directly after the colon', function() {
-      assert.strictEqual(find(tokenize('a:"{"'), TOKEN.COLON)[0].block_ahead, true);
-      assert.strictEqual(find(tokenize('a:{'), TOKEN.COLON)[0].block_ahead, false);
-      assert.strictEqual(find(tokenize('a: {'), TOKEN.COLON)[0].block_ahead, true);
     });
   });
 });
